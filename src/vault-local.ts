@@ -6,7 +6,7 @@ import { randomBytes } from "crypto";
 import { parseFrontmatterAndLinks } from "./parse.js";
 import { validateNotePath, isValidNotePath } from "./note-path.js";
 import { validateAttachmentPath, isValidAttachmentPath } from "./attachment-path.js";
-import { hiddenWriteMessage, AttachmentExistsError, AttachmentMoveIncompleteError, NoteExistsError, NoteNotFoundError, type NoteWriteOptions, type VaultBackend, type NoteInfo, type NoteListing, type AttachmentInfo, type WriteOptions, type MoveOptions } from "./vault-backend.js";
+import { hiddenWriteMessage, AttachmentExistsError, AttachmentMoveIncompleteError, AttachmentTooLargeError, NoteExistsError, NoteNotFoundError, type NoteWriteOptions, type ReadAttachmentOptions, type VaultBackend, type NoteInfo, type NoteListing, type AttachmentInfo, type WriteOptions, type MoveOptions } from "./vault-backend.js";
 import { KeyedLock } from "./keyed-lock.js";
 import { fold } from "./write-scope.js";
 
@@ -549,6 +549,28 @@ export class LocalVault implements VaultBackend {
         if (result === "exists") throw new AttachmentExistsError(to);
         if (result === "copy-left") throw new AttachmentMoveIncompleteError(from, to);
         return result === "moved";
+    }
+
+    async readAttachment(path: string, { maxBytes }: ReadAttachmentOptions = {}): Promise<Uint8Array | null> {
+        const fullPath = await this.readPath(path, "attachment");
+        if (fullPath === null) return null;
+        let size: number;
+        try {
+            const s = await stat(fullPath);
+            if (!s.isFile()) return null;
+            size = s.size;
+        } catch {
+            return null;
+        }
+        if (maxBytes !== undefined && size > maxBytes) throw new AttachmentTooLargeError(path, size, maxBytes, "reading");
+        try {
+            const data = new Uint8Array(await readFile(fullPath));
+            if (maxBytes !== undefined && data.byteLength > maxBytes) throw new AttachmentTooLargeError(path, data.byteLength, maxBytes, "reading");
+            return data;
+        } catch (e) {
+            if (e instanceof AttachmentTooLargeError) throw e;
+            return null;
+        }
     }
 
     async getAttachmentInfo(path: string): Promise<AttachmentInfo | null> {

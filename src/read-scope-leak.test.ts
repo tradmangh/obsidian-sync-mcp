@@ -63,6 +63,7 @@ const CALLS: Record<string, any[]> = {
     list_folders: [{}],
     list_tags: [{}],
     get_attachment_metadata: [{ path: "Public/pic.png" }, ...ATTACHMENT_TARGETS.map((path) => ({ path }))],
+    read_attachment: [{ path: "Public/pic.png" }, ...ATTACHMENT_TARGETS.map((path) => ({ path })), { path: "zzshot.png" }, { path: "missing.png" }],
     list_attachments: [{}, { unreferenced: true }, { name: "zz" }, { sort_by: "size", limit: 1 }, ...FOLDERS.map((folder) => ({ folder }))],
     write_note: NOTE_TARGETS.flatMap((path) => [{ path, content: "overwritten" }, { path, content: "overwritten", expected_revision: "1-a" }]),
     edit_note: NOTE_TARGETS.flatMap((path) => [
@@ -156,7 +157,8 @@ describe("READ_FOLDERS: no tool tells a client about a hidden file", () => {
         const call = async (name: string, args: any): Promise<string> => {
             const tool = tools.find((t) => t.name === name);
             try {
-                return normalize(await tool.execute(tool.parameters.parse(args), {}));
+                const res = await tool.execute(tool.parameters.parse(args), {});
+                return normalize(typeof res === "string" ? res : JSON.stringify(res));
             } catch (err) {
                 return normalize(`threw ${(err as Error).message}`);
             }
@@ -257,6 +259,7 @@ describe("READ_FOLDERS: no tool tells a client about a hidden file", () => {
             readNoteRevision: [[(p) => vault.readNoteRevision(p), notFound]],
             getMetadata: [[(p) => vault.getMetadata(p), notFound]],
             getAttachmentInfo: [[(p) => vault.getAttachmentInfo(p), notFound]],
+            readAttachment: [[(p) => vault.readAttachment(p), notFound]],
             writeNote: [[(p) => vault.writeNote(p, "x"), denied]],
             updateNote: [[(p) => vault.updateNote(p, (t: string) => t), async (call) => { await assert.rejects(call, NoteNotFoundError); }]],
             editNote: [[(p) => vault.editNote(p, (t: string) => t), async (call) => { await assert.rejects(call, NoteNotFoundError); }]],

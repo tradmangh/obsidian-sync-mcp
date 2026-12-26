@@ -17,6 +17,7 @@ import { refuseWrite } from "./vault-readscope.js";
 import { validateAttachmentPath, attachmentExtension } from "./attachment-path.js";
 import { UPLOAD_ROUTE_PREFIX, type UploadRegistry } from "./uploads.js";
 import { embedParameters, parseEmbedArgs, checkEmbedTarget, embedInNote } from "./embed.js";
+import { prepareImage, READABLE_IMAGE_EXTENSIONS, DEFAULT_MAX_EDGE, UnsupportedImageError } from "./image-read.js";
 import { BACKSLASH_FOLDER_MESSAGE } from "./note-path.js";
 
 export const LIST_ATTACHMENTS_DEFAULT_LIMIT = 100;
@@ -39,6 +40,8 @@ export interface AttachmentToolOptions {
     baseUrl: string;
     /** Called when editing the target note for embed_in_note throws unexpectedly. */
     onEmbedError?: (note: string, err: unknown) => void;
+    /** Largest stored file read_attachment loads. Defaults to maxBytes. */
+    readMaxBytes?: number;
 }
 
 /** Rough output-token cost of sending `bytes` as base64 (~3.3 characters per token). */
@@ -73,6 +76,8 @@ export function decodeBase64Strict(input: string): Uint8Array {
 
 export function registerAttachmentTools(server: FastMCP, opts: AttachmentToolOptions) {
     const { vault, searchIndex, vaultName, readOnly, writeFolders, allowedExtensions, maxBytes, base64MaxBytes, registry } = opts;
+    const readMaxBytes = opts.readMaxBytes ?? maxBytes;
+    const readableExts = [...READABLE_IMAGE_EXTENSIONS].filter((e) => allowedExtensions.has(e)).sort();
     const baseUrl = opts.baseUrl.replace(/\/+$/, "");
     const extList = [...allowedExtensions].sort().join(", ");
     const writeScopeNote = describeWriteScope(writeFolders);
@@ -185,6 +190,83 @@ export function registerAttachmentTools(server: FastMCP, opts: AttachmentToolOpt
                 return `- ${date} ${formatBytes(a.size)} [${a.path}](${makeDeepLink(vaultName, a.path)}) — ${used}`;
             });
             return [header, ...lines].join("\n");
+        },
+    });
+
+    /**
+     * Find the attachment a path or bare embed name refers to. Obsidian
+     * resolves `![[image 5.jpg]]` by file name anywhere in the vault, so a name
+     * without a folder is looked up in the index when it isn't at the root.
+     */
+    const resolveAttachment = async (path: string): Promise<{ path: string } | { error: string }> => {
+        const invalid = checkPath(path);
+        if (invalid) return { error: invalid };
+        if (await vault.getAttachmentInfo(path)) return { path };
+        if (!path.includes("/")) {
+            const lower = path.toLowerCase();
+            const matches = searchIndex
+                .listAttachments()
+                .map((a) => a.path)
+                .filter((p) => (p.split("/").pop() ?? "").toLowerCase() === lower);
+            if (matches.length === 1) return { path: matches[0] };
+            if (matches.length > 1) {
+                return { error: `'${path}' matches ${matches.length} attachments; pass the full path: ${matches.slice(0, 20).join(", ")}` };
+            }
+        }
+        const building = searchIndex.state === "ready" ? "" : " (the index is still being built; try again shortly)";
+        return { error: `Attachment not found: ${path}${building}` };
+    };
+
+    if (readableExts.length > 0) server.addTool({
+        name: "read_attachment",
+        description:
+            `Look at an image attachment (${readableExts.join(", ")}): returns the image itself so you can see it, plus its size and the notes that embed it. ` +
+            "Accepts a full vault path or the bare file name used in an embed, e.g. 'image 5.jpg' from ![[image 5.jpg]]. " +
+            `Large photos are scaled down to max_edge pixels on the long side (default ${DEFAULT_MAX_EDGE}) before they are sent.`,
+        annotations: { readOnlyHint: true },
+        parameters: z.object({
+            path: z.string().describe("Vault-relative path or bare embed name, e.g. 'Attachments/IMG_7634.jpeg' or 'IMG_7634.jpeg'"),
+            max_edge: z.coerce.number().int().min(200).max(4096).optional().describe(`Longest side in pixels after scaling, default ${DEFAULT_MAX_EDGE}. Raise it for small text on slides; lower it to save context.`),
+        }),
+        execute: async ({ path, max_edge }) => {
+            const found = await resolveAttachment(path);
+            if ("error" in found) return found.error;
+            const resolved = found.path;
+            const ext = attachmentExtension(resolved);
+            if (!READABLE_IMAGE_EXTENSIONS.has(ext)) {
+                return `read_attachment returns images only (${readableExts.join(", ")}); ${resolved} is .${ext}. Use get_attachment_metadata for its details.`;
+            }
+            let bytes: Uint8Array | null;
+            try {
+                bytes = await vault.readAttachment(resolved, { maxBytes: readMaxBytes });
+            } catch (err) {
+                if (err instanceof AttachmentTooLargeError) {
+                    return `Attachment is ${Number.isFinite(err.size) ? formatBytes(err.size) : "of unknown size"}, over the ${formatBytes(readMaxBytes)} read limit (ATTACHMENT_READ_MAX_BYTES).`;
+                }
+                throw err;
+            }
+            if (!bytes) return `Attachment not found: ${resolved}`;
+            let image;
+            try {
+                image = await prepareImage(resolved, bytes, max_edge ?? DEFAULT_MAX_EDGE);
+            } catch (err) {
+                if (err instanceof UnsupportedImageError) return `${resolved}: ${err.message}`;
+                return `Could not decode ${resolved} as an image: ${(err as Error).message}`;
+            }
+            const refs = searchIndex.getAttachmentReferences(resolved);
+            const dims = image.width && image.height ? `${image.width}×${image.height} px` : "";
+            const lines = [
+                `**${resolved}**${resolved !== path ? ` (resolved from '${path}')` : ""}`,
+                `Stored: ${formatBytes(image.originalBytes)}; sent: ${[dims, image.mimeType, formatBytes(image.data.byteLength)].filter(Boolean).join(", ")}${image.resized ? " (scaled down)" : ""}`,
+                refs.length > 0 ? `Embedded or linked in: ${refs.join(", ")}` : "Not embedded in any note.",
+                `[Open in Obsidian](${makeDeepLink(vaultName, resolved)})`,
+            ];
+            return {
+                content: [
+                    { type: "text" as const, text: lines.join("\n") },
+                    { type: "image" as const, data: image.data.toString("base64"), mimeType: image.mimeType },
+                ],
+            };
         },
     });
 

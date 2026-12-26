@@ -97,6 +97,7 @@ const ATTACHMENT_MAX_BYTES = parsePositiveInt("ATTACHMENT_MAX_BYTES", 20 * 1024 
 // Inline base64 costs ~1 output token per 2.5 bytes; 32 KB is already ~13k tokens.
 const ATTACHMENT_INLINE_MAX_BYTES = parsePositiveInt("ATTACHMENT_INLINE_MAX_BYTES", 32 * 1024);
 const ATTACHMENT_UPLOAD_TTL_SECONDS = parsePositiveInt("ATTACHMENT_UPLOAD_TTL_SECONDS", 600);
+const ATTACHMENT_READ_MAX_BYTES = parsePositiveInt("ATTACHMENT_READ_MAX_BYTES", 25 * 1024 * 1024);
 // Sessions with no authenticated POST for this long are closed (see session-lifecycle.ts).
 // 0, the default, keeps them until the client sends DELETE.
 const MCP_SESSION_IDLE_TIMEOUT_SECONDS = (() => {
@@ -471,7 +472,7 @@ function startCouchDbWatcher() {
 
 // --- MCP Server ---
 const ATTACHMENT_INSTRUCTIONS = ATTACHMENTS_ENABLED
-    ? " Images, PDFs, audio and video can be stored as attachments: whenever you can make an HTTP request, use create_attachment_upload and PUT the file to the returned URL; write_attachment (base64) is a slow fallback for tiny files only. Pass embed_in_note to append the file to a note in the same call, or embed it yourself with ![[path]]."
+    ? " Use read_attachment to look at an image embedded in a note (the bare name from ![[name]] works). Images, PDFs, audio and video can be stored as attachments: whenever you can make an HTTP request, use create_attachment_upload and PUT the file to the returned URL; write_attachment (base64) is a slow fallback for tiny files only. Pass embed_in_note to append the file to a note in the same call, or embed it yourself with ![[path]]."
     : "";
 const BASE_INSTRUCTIONS = "Access and manage an Obsidian vault. You can read, write, list, search, move, and delete markdown notes." + ATTACHMENT_INSTRUCTIONS + " Every tool response includes an Obsidian deep link. Always show this link to the user using the format [obsidian://open?vault=...&file=...](obsidian://open?vault=...&file=...) so it is both clickable and visible as a URL.";
 const serverOptions: ConstructorParameters<typeof FastMCP>[0] = {
@@ -589,6 +590,7 @@ if (ATTACHMENTS_ENABLED) {
         registry: uploadRegistry,
         baseUrl: BASE_URL,
         onEmbedError: logAttachmentError,
+        readMaxBytes: ATTACHMENT_READ_MAX_BYTES,
     });
     if (!READ_ONLY) {
         // The route has no other auth: the single-use token in the URL is the credential.
@@ -605,8 +607,8 @@ if (ATTACHMENTS_ENABLED) {
     }
     console.log(
         READ_ONLY
-            ? "Attachments enabled (read-only: get_attachment_metadata only)."
-            : `Attachments enabled: ${ATTACHMENT_WRITE_TOOLS.join(", ")}; uploads up to ${formatBytes(ATTACHMENT_MAX_BYTES)} via ${BASE_URL}/attachments/upload/<token>.`,
+            ? "Attachments enabled (read-only: read_attachment, get_attachment_metadata, list_attachments)."
+            : `Attachments enabled: read_attachment, ${ATTACHMENT_WRITE_TOOLS.join(", ")}; uploads up to ${formatBytes(ATTACHMENT_MAX_BYTES)} via ${BASE_URL}/attachments/upload/<token>.`,
     );
 }
 

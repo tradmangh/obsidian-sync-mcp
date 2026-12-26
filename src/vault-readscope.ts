@@ -37,6 +37,7 @@ export function readScopedVault(inner: VaultBackend, scope: ReadScope): VaultBac
         readNoteRevision: inner.readNoteRevision ? async (path) => (visible(path) ? inner.readNoteRevision!(path) : null) : undefined,
         getMetadata: async (path) => (visible(path) ? inner.getMetadata(path) : null),
         getAttachmentInfo: async (path) => (visible(path) ? inner.getAttachmentInfo(path) : null),
+        readAttachment: async (path, options) => (visible(path) ? inner.readAttachment(path, options) : null),
         // Nothing to show in or below the folder: don't touch it, or the time taken would tell its size.
         listNotes: async (folder) => (showsFolder(folder ?? "", scope) ? (await inner.listNotes(folder)).filter(visible) : []),
         listNotesWithMtime: async (folder) => (showsFolder(folder ?? "", scope) ? (await inner.listNotesWithMtime(folder)).filter((n) => visible(n.path)) : []),

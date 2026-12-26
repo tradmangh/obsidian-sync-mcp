@@ -49,11 +49,15 @@ function setup(overrides: Partial<AttachmentToolOptions> = {}) {
 const b64 = (arr: number[]) => Buffer.from(arr).toString("base64");
 
 describe("attachment tool registration", () => {
-    it("registers all tools, and only metadata in read-only mode", () => {
+    it("registers all tools, and only read tools in read-only mode", () => {
         assert.deepEqual(setup().tools.map((t) => t.name).sort(), [
-            "create_attachment_upload", "delete_attachment", "get_attachment_metadata", "list_attachments", "move_attachment", "write_attachment",
+            "create_attachment_upload", "delete_attachment", "get_attachment_metadata", "list_attachments", "move_attachment", "read_attachment", "write_attachment",
         ]);
-        assert.deepEqual(setup({ readOnly: true }).tools.map((t) => t.name).sort(), ["get_attachment_metadata", "list_attachments"]);
+        assert.deepEqual(setup({ readOnly: true }).tools.map((t) => t.name).sort(), ["get_attachment_metadata", "list_attachments", "read_attachment"]);
+    });
+
+    it("leaves read_attachment out when no image type is allowed", () => {
+        assert.ok(!setup({ allowedExtensions: new Set(["pdf"]) }).tools.some((t) => t.name === "read_attachment"));
     });
 });
 

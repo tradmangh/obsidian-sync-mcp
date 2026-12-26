@@ -35,6 +35,7 @@ export function memoryAttachments() {
             files.delete(from);
             return true;
         },
+        readAttachment: async (path: string) => files.get(path)?.data ?? null,
         getAttachmentInfo: async (path: string): Promise<AttachmentInfo | null> => {
             const f = files.get(path);
             return f ? { path, size: f.data.byteLength, ctime: f.ctime, mtime: f.mtime } : null;
